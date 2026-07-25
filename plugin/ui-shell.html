@@ -138,6 +138,15 @@
         z-index: 1;
       }
 
+      .segmented button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .segmented button[aria-pressed="true"]:disabled {
+        opacity: 0.7;
+      }
+
       #message {
         min-height: 0;
         color: var(--muted);
@@ -168,6 +177,23 @@
         <button type="button" data-size="small" aria-pressed="false">S / 48px</button>
         <button type="button" data-size="medium" aria-pressed="true">M / 96px</button>
         <button type="button" data-size="large" aria-pressed="false">L / 128 px</button>
+      </div>
+    </section>
+
+    <section id="unicode-section">
+      <span class="section-label">Unicode Emojis</span>
+      <div class="segmented" role="group" aria-label="Unicode emojis">
+        <button type="button" data-unicode="include" aria-pressed="true">Include</button>
+        <button
+          type="button"
+          id="unicode-custom-only"
+          data-unicode="custom-only"
+          aria-pressed="false"
+          disabled
+          title="Connect Slack to use custom emoji only"
+        >
+          Custom Only
+        </button>
       </div>
     </section>
 

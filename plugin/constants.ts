@@ -6,6 +6,7 @@ export const STORAGE_KEYS = {
   TEAM_NAME: "teamName",
   SESSION_TOKEN: "sessionToken",
   EMOJI_SIZE: "emojiSize",
+  UNICODE_EMOJIS: "unicodeEmojis",
   EMOJI_CATALOG: "emojiCatalog",
 } as const;
 
@@ -44,13 +45,29 @@ export type EmojiSizeKey = keyof typeof EMOJI_SIZES;
 /** Placement style chosen by the Quick Action (not a Plugin Options setting). */
 export type EmojiStyleKey = "default" | "stamp";
 
+/** Whether Quick Action search includes standard Unicode emoji. */
+export type UnicodeEmojisMode = "include" | "custom-only";
+
 export type ImportOptions = {
   size: EmojiSizeKey;
+  unicodeEmojis: UnicodeEmojisMode;
 };
 
 export const DEFAULT_IMPORT_OPTIONS: ImportOptions = {
   size: "medium",
+  unicodeEmojis: "include",
 };
+
+/** Twemoji assets used for standard Unicode emoji (must match manifest allowlist). */
+export const TWEMOJI_PNG_BASE =
+  "https://cdnjs.cloudflare.com/ajax/libs/twemoji/14.0.2/72x72";
+
+export const TWEMOJI_SVG_BASE =
+  "https://cdnjs.cloudflare.com/ajax/libs/twemoji/14.0.2/svg";
+
+/** Plugin Options panel size (matches content: size + unicode + status). */
+export const OPTIONS_UI_WIDTH = 320;
+export const OPTIONS_UI_HEIGHT = 291;
 
 /** Padding on each side of stamp matte, as a fraction of the emoji box. */
 export const STAMP_PADDING_RATIO = 0.1;

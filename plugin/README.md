@@ -23,9 +23,11 @@ Press **⌘/** (Mac) or **Ctrl+/** (Windows), then choose:
 
 | Command | What it does |
 | --- | --- |
-| **Import emoji…** | Search your Slack custom emoji as you type, then import as a plain image layer. If no workspace is connected, Slack OAuth starts first. |
+| **Import emoji…** | Search emoji as you type (workspace custom + Unicode by default), then import as a plain image layer. |
 | **Import as stamp…** | Same search, but places a FigJam-style stamp (white matte + slight random tilt). |
-| **Plugin Options** | Connect / disconnect, and default import size |
+| **Plugin Options** | Connect / disconnect, default import size, and whether Unicode emoji are included |
+
+With **Unicode Emojis → Include** (default), standard Slack shortcodes work even before connecting a workspace — both default and stamp imports place Twemoji as SVG vectors (stamps rasterize SVG only to build the silhouette matte). **Custom Only** is available after Slack is connected.
 
 ## Backend
 

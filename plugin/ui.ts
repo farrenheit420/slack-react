@@ -1,4 +1,9 @@
-import { API_BASE_URL, MESSAGE_TYPES, type EmojiSizeKey } from "./constants";
+import {
+  API_BASE_URL,
+  MESSAGE_TYPES,
+  type EmojiSizeKey,
+  type UnicodeEmojisMode,
+} from "./constants";
 import { MESSAGES } from "./messages";
 import { extractStampContours } from "./stampMask";
 
@@ -17,10 +22,16 @@ const messageEl = $("message");
 const sizeButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>("[data-size]")
 );
+const unicodeButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>("[data-unicode]")
+);
+const unicodeCustomOnlyBtn = $("unicode-custom-only") as HTMLButtonElement;
 
 let apiBaseUrl = API_BASE_URL;
 let connecting = false;
+let slackConnected = false;
 let currentSize: EmojiSizeKey = "medium";
+let currentUnicode: UnicodeEmojisMode = "include";
 
 function setMessage(text: string, kind: "ok" | "error" | "" = ""): void {
   messageEl.textContent = text;
@@ -29,13 +40,19 @@ function setMessage(text: string, kind: "ok" | "error" | "" = ""): void {
 }
 
 function setConnected(connected: boolean, teamName?: string | null): void {
+  slackConnected = connected;
   disconnectedEl.classList.toggle("hidden", connected);
   connectedEl.classList.toggle("hidden", !connected);
   if (connected) {
     teamNameEl.textContent = teamName ? `Connected to ${teamName}` : "Connected";
     connecting = false;
     connectBtn.disabled = false;
+  } else if (currentUnicode === "custom-only") {
+    // Custom Only requires Slack — fall back to Include when disconnected.
+    currentUnicode = "include";
+    saveOptions();
   }
+  syncOptionsUi();
 }
 
 function setConnectingUi(isConnecting: boolean): void {
@@ -51,6 +68,7 @@ function saveOptions(): void {
   postToPlugin({
     type: MESSAGE_TYPES.SAVE_OPTIONS,
     size: currentSize,
+    unicodeEmojis: currentUnicode,
   });
 }
 
@@ -58,6 +76,16 @@ function syncOptionsUi(): void {
   for (const btn of sizeButtons) {
     btn.setAttribute("aria-pressed", String(btn.dataset.size === currentSize));
   }
+  for (const btn of unicodeButtons) {
+    btn.setAttribute(
+      "aria-pressed",
+      String(btn.dataset.unicode === currentUnicode)
+    );
+  }
+  unicodeCustomOnlyBtn.disabled = !slackConnected;
+  unicodeCustomOnlyBtn.title = slackConnected
+    ? ""
+    : "Connect Slack to use custom emoji only";
 }
 
 async function startOAuth(): Promise<void> {
@@ -101,6 +129,18 @@ for (const btn of sizeButtons) {
   });
 }
 
+for (const btn of unicodeButtons) {
+  btn.addEventListener("click", () => {
+    if (btn.disabled) return;
+    const mode = btn.dataset.unicode as UnicodeEmojisMode;
+    if (!mode || mode === currentUnicode) return;
+    if (mode === "custom-only" && !slackConnected) return;
+    currentUnicode = mode;
+    syncOptionsUi();
+    saveOptions();
+  });
+}
+
 disconnectBtn.addEventListener("click", () => {
   setConnectingUi(false);
   postToPlugin({ type: MESSAGE_TYPES.DISCONNECT });
@@ -113,17 +153,31 @@ connectBtn.addEventListener("click", () => {
 });
 
 async function processStampMask(msg: {
-  imageBytes: ArrayBuffer | number[];
+  imageBytes?: ArrayBuffer | number[];
+  svgText?: string;
   nodeWidth: number;
   nodeHeight: number;
   padding: number;
 }): Promise<void> {
   let url: string | null = null;
   try {
-    const bytes = new Uint8Array(msg.imageBytes);
-    const blob = new Blob([bytes]);
-    url = URL.createObjectURL(blob);
     const image = new Image();
+
+    if (typeof msg.svgText === "string" && msg.svgText) {
+      // Rasterize SVG in-UI only to extract alpha contours; canvas artwork stays vector.
+      let svg = msg.svgText;
+      if (!/\swidth\s*=/i.test(svg)) {
+        svg = svg.replace(/<svg\b/i, '<svg width="256" height="256"');
+      }
+      const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+      url = URL.createObjectURL(blob);
+    } else if (msg.imageBytes) {
+      const bytes = new Uint8Array(msg.imageBytes);
+      const blob = new Blob([bytes]);
+      url = URL.createObjectURL(blob);
+    } else {
+      throw new Error("Stamp mask missing image data");
+    }
 
     await new Promise<void>((resolve, reject) => {
       image.onload = () => resolve();
@@ -131,19 +185,19 @@ async function processStampMask(msg: {
       image.src = url!;
     });
 
+    const rasterSize = Math.max(
+      128,
+      image.naturalWidth || 256,
+      image.naturalHeight || 256
+    );
     const canvas = document.createElement("canvas");
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
+    canvas.width = rasterSize;
+    canvas.height = rasterSize;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Could not get 2D context from canvas");
 
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const imageData = ctx.getImageData(
-      0,
-      0,
-      image.naturalWidth,
-      image.naturalHeight
-    );
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
 
     if (url) {
       URL.revokeObjectURL(url);
@@ -194,6 +248,12 @@ window.onmessage = (event: MessageEvent) => {
   if (msg.type === MESSAGE_TYPES.OPTIONS_STATE) {
     if (msg.size === "small" || msg.size === "medium" || msg.size === "large") {
       currentSize = msg.size;
+    }
+    if (msg.unicodeEmojis === "include" || msg.unicodeEmojis === "custom-only") {
+      currentUnicode =
+        msg.unicodeEmojis === "custom-only" && !slackConnected
+          ? "include"
+          : msg.unicodeEmojis;
     }
     syncOptionsUi();
     return;

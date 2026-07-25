@@ -2,6 +2,8 @@ import {
   API_BASE_URL,
   EMOJI_SIZES,
   MESSAGE_TYPES,
+  OPTIONS_UI_HEIGHT,
+  OPTIONS_UI_WIDTH,
   STAMP_MASK_TIMEOUT_MS,
   STAMP_PADDING_RATIO,
   STAMP_ROTATION_MAX_DEG,
@@ -13,13 +15,20 @@ import { MESSAGES } from "./messages";
 import { getImportOptions, normalizeImportOptions, saveImportOptions } from "./options";
 import {
   clearEmojiCatalogCache,
-  buildEmojiSuggestions,
+  emojiPreviewIconUrl,
   ensureSearchEmojiCatalog,
   filterEmojiCatalog,
   peekEmojiCatalog,
   refreshEmojiCatalog,
   type CatalogEmoji,
+  type EmojiSuggestion,
 } from "./emojiCatalog";
+import {
+  filterUnicodeEmoji,
+  hasUnicodeEmoji,
+  mergeEmojiMatches,
+  unicodeEmojiSvgUrl,
+} from "./unicodeEmoji";
 
 type Connection = {
   teamId: string;
@@ -42,6 +51,7 @@ type UiToMainMessage =
   | {
       type: typeof MESSAGE_TYPES.SAVE_OPTIONS;
       size: ImportOptions["size"];
+      unicodeEmojis?: ImportOptions["unicodeEmojis"];
     }
   | {
       type: typeof MESSAGE_TYPES.STAMP_MASK_PATH;
@@ -143,7 +153,13 @@ function postConnectionState(conn: Connection | null): void {
 }
 
 async function postOptionsState(): Promise<void> {
-  const options = await getImportOptions();
+  let options = await getImportOptions();
+  const conn = await getConnection();
+  // Custom Only is only meaningful with a Slack session.
+  if (!conn && options.unicodeEmojis === "custom-only") {
+    options = { ...options, unicodeEmojis: "include" };
+    await saveImportOptions(options);
+  }
   figma.ui.postMessage({
     type: MESSAGE_TYPES.OPTIONS_STATE,
     ...options,
@@ -218,20 +234,59 @@ function preloadEmojiCatalog(conn: Connection): void {
 
 function applyEmojiSearchResults(
   result: {
-    setSuggestions: (suggestions: { name: string; data: string; iconUrl?: string }[]) => void;
+    setSuggestions: (suggestions: EmojiSuggestion[]) => void;
     setError: (message: string) => void;
   },
   catalog: CatalogEmoji[],
   query: string,
-  sessionToken: string
+  sessionToken: string | null,
+  includeUnicode: boolean
 ): void {
-  const matches = filterEmojiCatalog(catalog, query);
+  const customMatches = sessionToken
+    ? filterEmojiCatalog(catalog, query)
+    : [];
+  const unicodeMatches = includeUnicode
+    ? filterUnicodeEmoji(query)
+    : [];
+
+  const { matches, customNames } = includeUnicode
+    ? mergeEmojiMatches(customMatches, unicodeMatches)
+    : { matches: customMatches, customNames: new Set(customMatches.map((e) => e.name)) };
+
   if (matches.length === 0) {
     const q = normalizeEmojiName(query);
-    result.setError(q ? `No emoji matching “${q}”` : "Type to search custom emoji");
+    if (!sessionToken && !includeUnicode) {
+      result.setSuggestions([
+        { name: "Connect to Slack…", data: "__connect__" },
+      ]);
+      return;
+    }
+    result.setError(
+      q
+        ? `No emoji matching “${q}”`
+        : includeUnicode
+          ? "Type to search emoji"
+          : "Type to search custom emoji"
+    );
     return;
   }
-  result.setSuggestions(buildEmojiSuggestions(matches, sessionToken));
+
+  const suggestions: EmojiSuggestion[] = matches.map((emoji) => {
+    if (sessionToken && customNames.has(emoji.name)) {
+      return {
+        name: emoji.name,
+        data: emoji.name,
+        iconUrl: emojiPreviewIconUrl(sessionToken, emoji.name),
+      };
+    }
+    return {
+      name: emoji.name,
+      data: emoji.name,
+      iconUrl: emoji.url,
+    };
+  });
+
+  result.setSuggestions(suggestions);
 }
 
 function stampDropShadow(): DropShadowEffect {
@@ -287,10 +342,12 @@ function pathBounds(paths: StampPathPoint[][]): {
 
 /**
  * Ask the UI iframe to dilate + trace the emoji silhouette.
+ * Pass either raster `imageBytes` or `svgText` (rasterized in the UI for alpha).
  * Requires showUI to have been called; waits for UI_READY first.
  */
 async function requestStampMask(args: {
-  imageBytes: Uint8Array;
+  imageBytes?: Uint8Array;
+  svgText?: string;
   nodeWidth: number;
   nodeHeight: number;
   padding: number;
@@ -325,7 +382,8 @@ async function requestStampMask(args: {
 
     figma.ui.postMessage({
       type: MESSAGE_TYPES.PROCESS_STAMP_MASK,
-      imageBytes: Array.from(args.imageBytes),
+      imageBytes: args.imageBytes ? Array.from(args.imageBytes) : undefined,
+      svgText: args.svgText,
       nodeWidth: args.nodeWidth,
       nodeHeight: args.nodeHeight,
       padding: args.padding,
@@ -336,7 +394,7 @@ async function requestStampMask(args: {
 /** Legacy square white matte — used when silhouette extraction fails. */
 function placeSquareStamp(
   name: string,
-  imageFill: ImagePaint,
+  emojiNode: SceneNode,
   emojiBox: number,
   nodeWidth: number,
   nodeHeight: number,
@@ -357,14 +415,14 @@ function placeSquareStamp(
   frame.clipsContent = true;
   frame.effects = [stampDropShadow()];
 
-  const rect = figma.createRectangle();
-  rect.name = "emoji";
-  rect.resize(nodeWidth, nodeHeight);
-  rect.x = padding + (emojiBox - nodeWidth) / 2;
-  rect.y = padding + (emojiBox - nodeHeight) / 2;
-  rect.fills = [imageFill];
-  frame.appendChild(rect);
-  setScaleConstraints(rect);
+  emojiNode.name = "emoji";
+  if ("resize" in emojiNode) {
+    (emojiNode as SceneNode & LayoutMixin).resize(nodeWidth, nodeHeight);
+  }
+  emojiNode.x = padding + (emojiBox - nodeWidth) / 2;
+  emojiNode.y = padding + (emojiBox - nodeHeight) / 2;
+  frame.appendChild(emojiNode);
+  setScaleConstraints(emojiNode);
   lockProportionalScale(frame);
 
   placeAtAnchor(frame, stampW, stampH, anchor);
@@ -372,10 +430,10 @@ function placeSquareStamp(
   return frame;
 }
 
-/** Silhouette matte: white EVENODD vector + IMAGE rect, grouped and tilted. */
+/** Silhouette matte: white EVENODD vector + emoji node, grouped and tilted. */
 function placeShapedStamp(
   name: string,
-  imageFill: ImagePaint,
+  emojiNode: SceneNode,
   nodeWidth: number,
   nodeHeight: number,
   paths: StampPathPoint[][],
@@ -403,19 +461,19 @@ function placeShapedStamp(
   vector.strokeWeight = 1.5;
   vector.effects = [stampDropShadow()];
 
-  const rect = figma.createRectangle();
-  rect.name = "emoji";
-  rect.resize(nodeWidth, nodeHeight);
-  rect.x = -minX;
-  rect.y = -minY;
-  rect.fills = [imageFill];
+  emojiNode.name = "emoji";
+  if ("resize" in emojiNode) {
+    (emojiNode as SceneNode & LayoutMixin).resize(nodeWidth, nodeHeight);
+  }
+  emojiNode.x = -minX;
+  emojiNode.y = -minY;
 
   figma.currentPage.appendChild(vector);
-  figma.currentPage.appendChild(rect);
-  const group = figma.group([vector, rect], figma.currentPage);
+  figma.currentPage.appendChild(emojiNode);
+  const group = figma.group([vector, emojiNode], figma.currentPage);
   group.name = `:${name}:`;
   setScaleConstraints(vector);
-  setScaleConstraints(rect);
+  setScaleConstraints(emojiNode);
   lockProportionalScale(group);
 
   placeAtAnchor(group, group.width, group.height, anchor);
@@ -423,14 +481,116 @@ function placeShapedStamp(
   return group;
 }
 
+function ensureSvgHasSize(svg: string): string {
+  if (/\swidth\s*=/i.test(svg)) return svg;
+  return svg.replace(/<svg\b/i, '<svg width="36" height="36"');
+}
+
+async function fetchSvgText(svgUrl: string): Promise<string> {
+  const res = await fetch(svgUrl);
+  if (!res.ok) {
+    throw new Error(`Failed to load emoji SVG (${res.status})`);
+  }
+  return ensureSvgHasSize(await res.text());
+}
+
+function createSizedSvgNode(
+  name: string,
+  svgText: string,
+  emojiBox: number
+): { node: SceneNode; nodeWidth: number; nodeHeight: number } {
+  const node = figma.createNodeFromSvg(svgText);
+  node.name = `:${name}:`;
+  const { nodeWidth, nodeHeight } = fitInBox(
+    Math.max(1, node.width),
+    Math.max(1, node.height),
+    emojiBox
+  );
+  node.resize(nodeWidth, nodeHeight);
+  lockProportionalScale(node);
+  return { node, nodeWidth, nodeHeight };
+}
+
+async function placeUnicodeSvgOnCanvas(
+  name: string,
+  svgUrl: string,
+  style: EmojiStyleKey,
+  emojiBox: number,
+  anchor: Vector
+): Promise<SceneNode> {
+  const svgText = await fetchSvgText(svgUrl);
+  const { node, nodeWidth, nodeHeight } = createSizedSvgNode(
+    name,
+    svgText,
+    emojiBox
+  );
+
+  if (style !== "stamp") {
+    placeAtAnchor(node, nodeWidth, nodeHeight, anchor);
+    if (!node.parent) {
+      figma.currentPage.appendChild(node);
+    }
+    return node;
+  }
+
+  const padding = Math.max(4, Math.round(emojiBox * STAMP_PADDING_RATIO));
+  try {
+    const paths = await requestStampMask({
+      svgText,
+      nodeWidth,
+      nodeHeight,
+      padding,
+    });
+    if (!paths.length) {
+      throw new Error("No opaque pixels");
+    }
+    return placeShapedStamp(name, node, nodeWidth, nodeHeight, paths, anchor);
+  } catch {
+    return placeSquareStamp(
+      name,
+      node,
+      emojiBox,
+      nodeWidth,
+      nodeHeight,
+      padding,
+      anchor
+    );
+  }
+}
+
+function createRasterEmojiNode(
+  imageFill: ImagePaint,
+  nodeWidth: number,
+  nodeHeight: number
+): RectangleNode {
+  const rect = figma.createRectangle();
+  rect.name = "emoji";
+  rect.resize(nodeWidth, nodeHeight);
+  rect.fills = [imageFill];
+  return rect;
+}
+
 async function placeEmojiOnCanvas(
   name: string,
   url: string,
   style: EmojiStyleKey,
-  anchor: Vector = getPlacementAnchor()
+  anchor: Vector = getPlacementAnchor(),
+  format: "svg" | "raster" = "raster"
 ): Promise<void> {
   const options = await getImportOptions();
   const emojiBox = EMOJI_SIZES[options.size];
+
+  if (format === "svg") {
+    const placed = await placeUnicodeSvgOnCanvas(
+      name,
+      url,
+      style,
+      emojiBox,
+      anchor
+    );
+    figma.currentPage.selection = [placed];
+    return;
+  }
 
   const image = await figma.createImageAsync(url);
   const size = await image.getSizeAsync();
@@ -448,6 +608,7 @@ async function placeEmojiOnCanvas(
 
   if (style === "stamp") {
     const padding = Math.max(4, Math.round(emojiBox * STAMP_PADDING_RATIO));
+    const emojiNode = createRasterEmojiNode(imageFill, nodeWidth, nodeHeight);
 
     try {
       const imageBytes = await image.getBytesAsync();
@@ -462,7 +623,7 @@ async function placeEmojiOnCanvas(
       }
       placed = placeShapedStamp(
         name,
-        imageFill,
+        emojiNode,
         nodeWidth,
         nodeHeight,
         paths,
@@ -471,7 +632,7 @@ async function placeEmojiOnCanvas(
     } catch {
       placed = placeSquareStamp(
         name,
-        imageFill,
+        emojiNode,
         emojiBox,
         nodeWidth,
         nodeHeight,
@@ -480,10 +641,8 @@ async function placeEmojiOnCanvas(
       );
     }
   } else {
-    const rect = figma.createRectangle();
+    const rect = createRasterEmojiNode(imageFill, nodeWidth, nodeHeight);
     rect.name = `:${name}:`;
-    rect.resize(nodeWidth, nodeHeight);
-    rect.fills = [imageFill];
     lockProportionalScale(rect);
     placeAtAnchor(rect, nodeWidth, nodeHeight, anchor);
     placed = rect;
@@ -499,7 +658,7 @@ async function placeEmojiOnCanvas(
 async function fetchEmojiOne(
   conn: Connection,
   name: string
-): Promise<{ name: string; url: string }> {
+): Promise<{ name: string; url: string } | null> {
   const res = await fetch(
     `${API_BASE_URL}/api/emoji/one?name=${encodeURIComponent(name)}`,
     {
@@ -516,10 +675,11 @@ async function fetchEmojiOne(
     code?: string;
   };
 
+  if (res.status === 404) {
+    return null;
+  }
+
   if (!res.ok) {
-    if (res.status === 404) {
-      throw new Error(MESSAGES.NOT_FOUND(name));
-    }
     if (res.status === 401) {
       await clearConnection();
       throw new Error(MESSAGES.NOT_CONNECTED);
@@ -528,10 +688,37 @@ async function fetchEmojiOne(
   }
 
   if (!data.name || !data.url) {
-    throw new Error(MESSAGES.NOT_FOUND(name));
+    return null;
   }
 
   return { name: data.name, url: data.url };
+}
+
+type ResolvedEmoji = {
+  name: string;
+  url: string;
+  format: "svg" | "raster";
+};
+
+async function resolveEmojiForImport(
+  name: string,
+  conn: Connection | null,
+  includeUnicode: boolean,
+  _style: EmojiStyleKey
+): Promise<ResolvedEmoji> {
+  if (conn) {
+    const custom = await fetchEmojiOne(conn, name);
+    if (custom) return { ...custom, format: "raster" };
+  }
+
+  if (includeUnicode) {
+    const url = unicodeEmojiSvgUrl(name);
+    if (url) return { name, url, format: "svg" };
+  }
+
+  throw new Error(
+    includeUnicode ? MESSAGES.NOT_FOUND(name) : MESSAGES.NOT_FOUND_CUSTOM(name)
+  );
 }
 
 async function importOneEmoji(
@@ -553,8 +740,24 @@ async function importOneEmoji(
     return;
   }
 
+  const options = await getImportOptions();
+  const includeUnicode = options.unicodeEmojis === "include";
   const conn = await getConnection();
-  if (!conn) {
+
+  if (!conn && !includeUnicode) {
+    figma.notify(MESSAGES.NOT_CONNECTED);
+    if (notifyUi) {
+      figma.ui.postMessage({
+        type: MESSAGE_TYPES.IMPORT_RESULT,
+        ok: false,
+        message: MESSAGES.NOT_CONNECTED,
+      });
+    }
+    return;
+  }
+
+  // Custom-only (or unknown Unicode) without Slack: must connect.
+  if (!conn && includeUnicode && !hasUnicodeEmoji(name)) {
     figma.notify(MESSAGES.NOT_CONNECTED);
     if (notifyUi) {
       figma.ui.postMessage({
@@ -568,8 +771,19 @@ async function importOneEmoji(
 
   figma.notify(MESSAGES.IMPORTING(name));
   try {
-    const emoji = await fetchEmojiOne(conn, name);
-    await placeEmojiOnCanvas(emoji.name, emoji.url, style, anchor);
+    const emoji = await resolveEmojiForImport(
+      name,
+      conn,
+      includeUnicode,
+      style
+    );
+    await placeEmojiOnCanvas(
+      emoji.name,
+      emoji.url,
+      style,
+      anchor,
+      emoji.format
+    );
     figma.notify(MESSAGES.IMPORTED(emoji.name));
     if (notifyUi) {
       figma.ui.postMessage({
@@ -598,7 +812,11 @@ function showPanel(): void {
   autoStartOauth = false;
   closeAfterHiddenConnect = false;
   markUiNotReady();
-  figma.showUI(__html__, { width: 320, height: 240, title: "Plugin Options" });
+  figma.showUI(__html__, {
+    width: OPTIONS_UI_WIDTH,
+    height: OPTIONS_UI_HEIGHT,
+    title: "Plugin Options",
+  });
 }
 
 /** Hidden UI for OAuth (and optional import after connect). */
@@ -758,7 +976,10 @@ figma.ui.onmessage = async (msg: UiToMainMessage) => {
   }
 
   if (msg.type === MESSAGE_TYPES.SAVE_OPTIONS) {
-    const options = normalizeImportOptions({ size: msg.size });
+    const options = normalizeImportOptions({
+      size: msg.size,
+      unicodeEmojis: msg.unicodeEmojis,
+    });
     await saveImportOptions(options);
     await postOptionsState();
     return;
@@ -783,8 +1004,14 @@ figma.ui.onmessage = async (msg: UiToMainMessage) => {
       }
     }
     await clearConnection();
+    // Custom Only is unavailable offline — force Include.
+    const options = await getImportOptions();
+    if (options.unicodeEmojis === "custom-only") {
+      await saveImportOptions({ ...options, unicodeEmojis: "include" });
+    }
     figma.notify(MESSAGES.DISCONNECTED);
     postConnectionState(null);
+    await postOptionsState();
     return;
   }
 
@@ -801,9 +1028,15 @@ figma.parameters.on("input", async ({ key, query, result }) => {
   if (key !== "name") return;
 
   const requestId = ++suggestionRequestId;
+  const options = await getImportOptions();
+  const includeUnicode = options.unicodeEmojis === "include";
 
   const conn = await getConnection();
   if (!conn) {
+    if (includeUnicode) {
+      applyEmojiSearchResults(result, [], query, null, true);
+      return;
+    }
     result.setSuggestions([
       { name: "Connect to Slack…", data: "__connect__" },
     ]);
@@ -815,13 +1048,25 @@ figma.parameters.on("input", async ({ key, query, result }) => {
     if (requestId !== suggestionRequestId) return;
 
     if (cached) {
-      applyEmojiSearchResults(result, cached, query, conn.sessionToken);
+      applyEmojiSearchResults(
+        result,
+        cached,
+        query,
+        conn.sessionToken,
+        includeUnicode
+      );
 
       // Refresh in the background; update only if this keystroke is still current.
       void ensureSearchEmojiCatalog(conn.teamId, conn.sessionToken)
         .then((catalog) => {
           if (requestId !== suggestionRequestId) return;
-          applyEmojiSearchResults(result, catalog, query, conn.sessionToken);
+          applyEmojiSearchResults(
+            result,
+            catalog,
+            query,
+            conn.sessionToken,
+            includeUnicode
+          );
         })
         .catch(() => {
           // Keep cached suggestions on refresh failure.
@@ -835,12 +1080,28 @@ figma.parameters.on("input", async ({ key, query, result }) => {
       conn.sessionToken
     );
     if (requestId !== suggestionRequestId) return;
-    applyEmojiSearchResults(result, catalog, query, conn.sessionToken);
+    applyEmojiSearchResults(
+      result,
+      catalog,
+      query,
+      conn.sessionToken,
+      includeUnicode
+    );
   } catch (err) {
     if (requestId !== suggestionRequestId) return;
     const fallback = await peekEmojiCatalog(conn.teamId);
     if (fallback) {
-      applyEmojiSearchResults(result, fallback, query, conn.sessionToken);
+      applyEmojiSearchResults(
+        result,
+        fallback,
+        query,
+        conn.sessionToken,
+        includeUnicode
+      );
+      return;
+    }
+    if (includeUnicode) {
+      applyEmojiSearchResults(result, [], query, null, true);
       return;
     }
     const message = err instanceof Error ? err.message : String(err);
@@ -871,10 +1132,23 @@ figma.on("run", async (event) => {
       return;
     }
 
+    const options = await getImportOptions();
+    const includeUnicode = options.unicodeEmojis === "include";
+    const normalized = normalizeEmojiName(name);
     const conn = await getConnection();
+
+    // Unicode-only import works without Slack when Include is on.
+    if (!conn && includeUnicode && normalized && hasUnicodeEmoji(normalized)) {
+      markUiNotReady();
+      figma.showUI(__html__, { visible: false });
+      await importOneEmoji(normalized, false, style, anchor);
+      figma.closePlugin();
+      return;
+    }
+
     if (!conn) {
       figma.notify(MESSAGES.CONNECT_TO_IMPORT);
-      showHiddenConnectUi(normalizeEmojiName(name) || undefined, style, anchor);
+      showHiddenConnectUi(normalized || undefined, style, anchor);
       return;
     }
 

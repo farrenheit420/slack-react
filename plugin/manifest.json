@@ -1,6 +1,6 @@
 {
   "name": "Emoji Bridge",
-  "id": "emojibridge",
+  "id": "1659199894688827425",
   "api": "1.0.0",
   "main": "code.js",
   "ui": "ui.html",
@@ -13,9 +13,10 @@
       "https://a.slack-edge.com",
       "https://slack.com",
       "https://*.slack.com",
-      "https://emojibridge-api.farrenworks.com"
+      "https://emojibridge-api.farrenworks.com",
+      "https://cdnjs.cloudflare.com"
     ],
-    "reasoning": "Opens Slack OAuth and fetches Slack custom emoji images from Slack CDNs. Add your deployed API host here before publishing.",
+    "reasoning": "Opens Slack OAuth, fetches Slack custom emoji from Slack CDNs, and loads standard Unicode emoji (Twemoji SVG/PNG) from cdnjs. Add your deployed API host here before publishing.",
     "devAllowedDomains": ["http://localhost:3000"]
   },
   "menu": [
@@ -26,7 +27,7 @@
         {
           "name": "Emoji name",
           "key": "name",
-          "description": "Search custom emoji by name (e.g. wave or party)"
+          "description": "Search emoji by name (e.g. wave or party)"
         }
       ]
     },
@@ -37,7 +38,7 @@
         {
           "name": "Emoji name",
           "key": "name",
-          "description": "Search custom emoji by name (e.g. wave or party)"
+          "description": "Search emoji by name (e.g. wave or party)"
         }
       ]
     },

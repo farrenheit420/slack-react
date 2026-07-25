@@ -7,7 +7,12 @@
     "build": "node build.js",
     "watch": "node build.js --watch"
   },
-  "keywords": ["figma", "plugin", "slack", "emoji"],
+  "keywords": [
+    "figma",
+    "plugin",
+    "slack",
+    "emoji"
+  ],
   "author": "",
   "license": "ISC",
   "devDependencies": {
