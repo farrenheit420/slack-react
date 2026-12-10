@@ -40,8 +40,11 @@ API: `http://localhost:3000`
 | `GET` | `/api/emoji/search?q=&limit=` | Auth session → matching emoji for autocomplete. `catalog=1` returns the full resolved list. |
 | `GET` | `/api/emoji/icon?name=&session=` | Proxied emoji image with CORS (for Quick Action suggestion thumbnails). |
 | `GET` | `/api/emoji/list` | Pro only; free tier gets `402` + `{ upgrade: true }` |
+| `GET` | `/api/cron/keepalive` | Daily Vercel cron: one Supabase query so the free-tier project isn't paused for inactivity |
 
 CORS allows `*` so Figma’s null-origin plugin UI can call these routes.
+
+If Supabase can't be reached, routes return `503` with a user-facing message (the plugin shows the `error` string as-is). A `503` never clears the plugin's stored session; only a `401` does.
 
 ## Deploy (Vercel)
 
@@ -49,3 +52,4 @@ CORS allows `*` so Figma’s null-origin plugin UI can call these routes.
 2. Set the same env vars (with production `APP_BASE_URL` / `SLACK_REDIRECT_URI`).
 3. Add the production callback URL in the Slack app Redirect URLs.
 4. Add the Vercel hostname to the plugin’s `manifest.json` → `networkAccess.allowedDomains`.
+5. Set `CRON_SECRET` (any long random string) so only Vercel's cron can call `/api/cron/keepalive`. The schedule lives in [`vercel.json`](vercel.json).

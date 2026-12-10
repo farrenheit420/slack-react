@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { upsertConnection } from "@/lib/auth";
 import { hashToken, randomToken } from "@/lib/crypto";
 import { getAppBaseUrl } from "@/lib/env";
+import { describeError } from "@/lib/errors";
 import { completeOAuthPending } from "@/lib/sessions";
 import { exchangeSlackCode } from "@/lib/slack";
 
 export const runtime = "nodejs";
 
-function errorHtml(message: string): NextResponse {
+function errorHtml(message: string, status = 400): NextResponse {
   const html = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Slack React</title></head>
 <body style="font-family:system-ui;padding:40px;max-width:480px">
@@ -18,7 +19,7 @@ function errorHtml(message: string): NextResponse {
   <p>You can close this tab and try again from Figma.</p>
 </body></html>`;
   return new NextResponse(html, {
-    status: 400,
+    status,
     headers: { "Content-Type": "text/html; charset=utf-8" },
   });
 }
@@ -56,7 +57,8 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.redirect(`${getAppBaseUrl()}/auth/success`);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return errorHtml(message);
+    const { status, message } = describeError(err);
+    // Slack/OAuth problems stay 400; database outages become 503.
+    return errorHtml(message, status === 503 ? 503 : 400);
   }
 }

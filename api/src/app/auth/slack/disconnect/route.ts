@@ -4,6 +4,7 @@ import {
 } from "@/lib/auth";
 import { hashToken, randomToken } from "@/lib/crypto";
 import { jsonWithCors, optionsResponse } from "@/lib/cors";
+import { databaseError, describeError } from "@/lib/errors";
 import { getSupabase } from "@/lib/supabase";
 
 export const runtime = "nodejs";
@@ -36,12 +37,12 @@ export async function POST(request: NextRequest) {
       .eq("team_id", connection.team_id);
 
     if (error) {
-      throw new Error(`Failed to disconnect: ${error.message}`);
+      throw databaseError("disconnect", error);
     }
 
     return jsonWithCors({ ok: true });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return jsonWithCors({ error: message }, { status: 500 });
+    const { status, message } = describeError(err);
+    return jsonWithCors({ error: message }, { status });
   }
 }

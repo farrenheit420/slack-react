@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { jsonWithCors, optionsResponse, withCors } from "@/lib/cors";
+import { describeError } from "@/lib/errors";
 import { pollOAuthPending } from "@/lib/sessions";
 import { NextResponse } from "next/server";
 
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
       sessionToken: result.sessionToken,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return jsonWithCors({ error: message }, { status: 500 });
+    const { status, message } = describeError(err);
+    return jsonWithCors({ error: message }, { status });
   }
 }

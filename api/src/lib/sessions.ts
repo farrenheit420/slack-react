@@ -1,4 +1,5 @@
 import { randomToken } from "./crypto";
+import { databaseError } from "./errors";
 import { getSupabase } from "./supabase";
 
 const OAUTH_TTL_MS = 10 * 60 * 1000;
@@ -26,7 +27,7 @@ export async function createOAuthPending(): Promise<{
   });
 
   if (error) {
-    throw new Error(`Failed to create oauth pending: ${error.message}`);
+    throw databaseError("create oauth pending", error);
   }
 
   return { readKey, writeKey };
@@ -49,15 +50,19 @@ export async function completeOAuthPending(
     .maybeSingle();
 
   if (error) {
-    throw new Error(`Failed to complete oauth pending: ${error.message}`);
+    throw databaseError("complete oauth pending", error);
   }
   if (!data) {
     // Distinguish already-consumed vs unknown state for clearer reconnect errors.
-    const { data: existing } = await supabase
+    const { data: existing, error: lookupError } = await supabase
       .from("oauth_pending")
       .select("payload, expires_at")
       .eq("write_key", writeKey)
       .maybeSingle();
+
+    if (lookupError) {
+      throw databaseError("look up oauth pending", lookupError);
+    }
 
     if (!existing) {
       throw new Error(
@@ -86,7 +91,7 @@ export async function pollOAuthPending(
     .maybeSingle();
 
   if (error) {
-    throw new Error(`Failed to poll oauth pending: ${error.message}`);
+    throw databaseError("poll oauth pending", error);
   }
   if (!data) {
     return "expired";

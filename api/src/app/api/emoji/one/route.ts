@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { getConnectionFromRequest } from "@/lib/auth";
 import { jsonWithCors, optionsResponse } from "@/lib/cors";
+import { describeError } from "@/lib/errors";
 import { fetchEmojiMap, resolveEmojiUrl } from "@/lib/slack";
 
 export const runtime = "nodejs";
@@ -44,7 +45,7 @@ export async function GET(request: NextRequest) {
 
     return jsonWithCors({ name, url });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return jsonWithCors({ error: message }, { status: 500 });
+    const { status, message } = describeError(err);
+    return jsonWithCors({ error: message }, { status });
   }
 }

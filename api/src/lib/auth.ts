@@ -1,4 +1,5 @@
 import { bearerFromHeader, hashToken } from "./crypto";
+import { databaseError } from "./errors";
 import { getSupabase, SlackConnection } from "./supabase";
 
 export async function getConnectionFromRequest(
@@ -23,7 +24,10 @@ export async function getConnectionFromSessionToken(
     .eq("session_token_hash", tokenHash)
     .maybeSingle();
 
-  if (error || !data) return null;
+  // A database failure must not look like a bad session: a 401 makes the
+  // plugin clear its stored connection, logging the user out during an outage.
+  if (error) throw databaseError("look up session", error);
+  if (!data) return null;
   return data as SlackConnection;
 }
 
@@ -36,11 +40,14 @@ export async function upsertConnection(input: {
   const supabase = getSupabase();
 
   // Preserve existing tier on reconnect; default new workspaces to free.
-  const { data: existing } = await supabase
+  const { data: existing, error: lookupError } = await supabase
     .from("slack_connections")
     .select("tier")
     .eq("team_id", input.teamId)
     .maybeSingle();
+
+  // Without this check a failed lookup would silently downgrade a pro workspace to free.
+  if (lookupError) throw databaseError("look up connection tier", lookupError);
 
   const { error } = await supabase.from("slack_connections").upsert(
     {
@@ -55,6 +62,6 @@ export async function upsertConnection(input: {
   );
 
   if (error) {
-    throw new Error(`Failed to save connection: ${error.message}`);
+    throw databaseError("save connection", error);
   }
 }

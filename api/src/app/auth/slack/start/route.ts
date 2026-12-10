@@ -1,4 +1,5 @@
 import { jsonWithCors, optionsResponse } from "@/lib/cors";
+import { describeError } from "@/lib/errors";
 import { createOAuthPending } from "@/lib/sessions";
 import { buildSlackAuthorizeUrl } from "@/lib/slack";
 
@@ -14,7 +15,7 @@ export async function POST() {
     const authUrl = buildSlackAuthorizeUrl(writeKey);
     return jsonWithCors({ authUrl, readKey });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return jsonWithCors({ error: message }, { status: 500 });
+    const { status, message } = describeError(err);
+    return jsonWithCors({ error: message }, { status });
   }
 }
