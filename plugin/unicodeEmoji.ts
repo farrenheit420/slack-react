@@ -10,16 +10,41 @@ function unicodeHex(name: string): string | null {
   return UNICODE_EMOJI_CODEPOINTS[name] ?? null;
 }
 
+/**
+ * Map a fully-qualified codepoint string to Twemoji's CDN filename.
+ * Matches twemoji's grabTheRightIcon: strip U+FE0F unless the sequence
+ * contains ZWJ (U+200D), and emit unpadded hex (23 not 0023).
+ */
+export function toTwemojiAssetHex(hex: string): string {
+  const normalized = hex.toLowerCase();
+  // Known Twemoji exception (keeps ZWJ but drops VS16).
+  if (
+    normalized === "1f441-fe0f-200d-1f5e8-fe0f" ||
+    normalized === "1f441-fe0f-200d-1f5e8"
+  ) {
+    return "1f441-200d-1f5e8";
+  }
+  const parts = normalized.split("-");
+  const hasZwj = parts.indexOf("200d") !== -1;
+  const filtered = hasZwj ? parts : parts.filter((p) => p !== "fe0f");
+  return filtered.map((p) => parseInt(p, 16).toString(16)).join("-");
+}
+
+function twemojiAssetHexForName(name: string): string | null {
+  const hex = unicodeHex(name);
+  return hex ? toTwemojiAssetHex(hex) : null;
+}
+
 /** Twemoji PNG URL — suggestion thumbnails and stamp imports (need raster alpha). */
 export function unicodeEmojiPngUrl(name: string): string | null {
-  const hex = unicodeHex(name);
+  const hex = twemojiAssetHexForName(name);
   if (!hex) return null;
   return `${TWEMOJI_PNG_BASE}/${hex}.png`;
 }
 
 /** Twemoji SVG URL — default (non-stamp) imports as vectors. */
 export function unicodeEmojiSvgUrl(name: string): string | null {
-  const hex = unicodeHex(name);
+  const hex = twemojiAssetHexForName(name);
   if (!hex) return null;
   return `${TWEMOJI_SVG_BASE}/${hex}.svg`;
 }

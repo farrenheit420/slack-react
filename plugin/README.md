@@ -1,4 +1,4 @@
-# Slack React plugin
+# Emoji Stamper
 
 Figma plugin that imports custom Slack emoji into a file as image layers.
 
